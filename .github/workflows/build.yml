@@ -1,0 +1,74 @@
+name: Compilar OpenRGB con el Scorpion K7
+
+# Se ejecuta a mano desde la pestaña Actions (boton "Run workflow") o al subir cambios.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 180
+    steps:
+      - name: Bajar este repositorio (el controlador del K7)
+        uses: actions/checkout@v4
+        with:
+          path: k7
+
+      - name: Bajar OpenRGB (version fija, la misma contra la que probe)
+        uses: actions/checkout@v4
+        with:
+          repository: CalcProgrammer1/OpenRGB
+          ref: 672e0667ef4ade3f3683af014200b13b6049e9aa
+          path: openrgb
+
+      - name: Copiar el controlador dentro de OpenRGB
+        shell: pwsh
+        run: |
+          Copy-Item -Recurse -Force k7/Controllers/GeniusScorpionK7Controller openrgb/Controllers/
+          Get-ChildItem openrgb/Controllers/GeniusScorpionK7Controller
+
+      - name: Instalar Qt 6.8.3
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          host: windows
+          target: desktop
+          arch: win64_msvc2022_64
+          cache: true
+
+      - name: Preparar el compilador de Visual Studio
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Instalar jom (compila en paralelo)
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://download.qt.io/official_releases/jom/jom_1_1_4.zip -OutFile jom.zip
+          Expand-Archive jom.zip -DestinationPath "$env:RUNNER_TEMP/jom"
+          "$env:RUNNER_TEMP/jom" | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+
+      - name: Compilar OpenRGB
+        working-directory: openrgb
+        shell: cmd
+        run: |
+          qmake OpenRGB.pro CONFIG-=debug_and_release CONFIG+=release
+          if errorlevel 1 exit /b 1
+          jom
+          if errorlevel 1 exit /b 1
+
+      - name: Juntar las DLL de Qt
+        working-directory: openrgb
+        shell: cmd
+        run: |
+          windeployqt --no-patchqt --no-quick-import --no-translations --no-system-d3d-compiler --no-compiler-runtime --no-opengl-sw --no-network .\release\
+          if errorlevel 1 exit /b 1
+
+      - name: Guardar el resultado
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenRGB-Scorpion-K7-Windows-64
+          path: openrgb/release/
+          if-no-files-found: error
