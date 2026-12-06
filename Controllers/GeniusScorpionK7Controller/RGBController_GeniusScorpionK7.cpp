@@ -1,0 +1,208 @@
+/*---------------------------------------------------------*\
+| RGBController_GeniusScorpionK7.cpp                        |
+|                                                           |
+|   RGBController for the Genius Scorpion K7 keyboard       |
+|                                                           |
+|   This file is part of the OpenRGB project                |
+|   SPDX-License-Identifier: GPL-2.0-or-later               |
+\*---------------------------------------------------------*/
+
+#include "RGBController_GeniusScorpionK7.h"
+
+/**------------------------------------------------------------------*\
+    @name Genius Scorpion K7
+    @category Keyboard
+    @type USB
+    @save :white_check_mark:
+    @direct :x:
+    @effects :white_check_mark:
+    @detectors DetectGeniusScorpionK7Controllers
+    @comment The keyboard has no live colour streaming, so there is
+        no Direct mode. Every change is written to its memory and
+        takes about a second. One colour is used per mode. The mode
+        numbers follow the vendor software's list and are unverified
+        on hardware; "Combination" is left out because it turned
+        the backlight off.
+\*-------------------------------------------------------------------*/
+
+void RGBController_GeniusScorpionK7::AddMode(const char* mode_name, int value, bool has_color)
+{
+    mode new_mode;
+
+    new_mode.name           = mode_name;
+    new_mode.value          = value;
+    new_mode.flags          = MODE_FLAG_HAS_BRIGHTNESS | MODE_FLAG_AUTOMATIC_SAVE;
+    new_mode.brightness_min = 0;
+    new_mode.brightness_max = 4;
+    new_mode.brightness     = 4;
+
+    if(has_color)
+    {
+        new_mode.flags     |= MODE_FLAG_HAS_MODE_SPECIFIC_COLOR;
+        new_mode.color_mode = MODE_COLORS_MODE_SPECIFIC;
+        new_mode.colors_min = 1;
+        new_mode.colors_max = 1;
+        new_mode.colors.resize(1);
+        new_mode.colors[0]  = ToRGBColor(255, 0, 0);
+    }
+    else
+    {
+        new_mode.color_mode = MODE_COLORS_NONE;
+    }
+
+    if(value != 0 && value != 2)
+    {
+        new_mode.flags     |= MODE_FLAG_HAS_SPEED;
+        new_mode.speed_min  = 0;
+        new_mode.speed_max  = 4;
+        new_mode.speed      = 4;
+    }
+
+    modes.push_back(new_mode);
+}
+
+RGBController_GeniusScorpionK7::RGBController_GeniusScorpionK7(GeniusScorpionK7Controller* controller_ptr)
+{
+    controller          = controller_ptr;
+    have_last_written   = false;
+
+    name                = controller->GetNameString();
+    vendor              = "Genius";
+    type                = DEVICE_TYPE_KEYBOARD;
+    description         = "Genius Scorpion K7 Keyboard";
+    location            = controller->GetDeviceLocation();
+    serial              = controller->GetSerialString();
+
+    AddMode("Constant",             2,  true);
+    AddMode("Breathing",            1,  true);
+    AddMode("Response",             3,  true);
+    AddMode("Neon",                 4,  true);
+    AddMode("Ambilight",            5,  true);
+    AddMode("Comet Tail",           6,  true);
+    AddMode("Single Water",         7,  true);
+    AddMode("Flow Water",           8,  true);
+    AddMode("Flashing",             9,  true);
+    AddMode("Monochromatic Wave",   10, true);
+    AddMode("Partition",            11, true);
+    AddMode("Off",                  0,  false);
+
+    SetupZones();
+
+    /*-----------------------------------------------------*\
+    | Start from what the keyboard is showing now           |
+    \*-----------------------------------------------------*/
+    GeniusScorpionK7State state;
+
+    if(controller->ReadState(state))
+    {
+        for(unsigned int i = 0; i < modes.size(); i++)
+        {
+            if(modes[i].value == state.mode)
+            {
+                active_mode = i;
+
+                if(modes[i].flags & MODE_FLAG_HAS_MODE_SPECIFIC_COLOR)
+                {
+                    modes[i].colors[0] = ToRGBColor(state.red, state.green, state.blue);
+                }
+
+                modes[i].brightness = 4 - (state.brightness > 4 ? 4 : state.brightness);
+
+                if(modes[i].flags & MODE_FLAG_HAS_SPEED)
+                {
+                    modes[i].speed = (state.speed > 4) ? 4 : state.speed;
+                }
+            }
+        }
+
+        last_written      = state;
+        have_last_written = true;
+    }
+}
+
+RGBController_GeniusScorpionK7::~RGBController_GeniusScorpionK7()
+{
+    Shutdown();
+
+    delete controller;
+}
+
+void RGBController_GeniusScorpionK7::SetupZones()
+{
+    zone new_zone;
+
+    new_zone.name       = "Backlight";
+    new_zone.type       = ZONE_TYPE_SINGLE;
+    new_zone.leds_min   = 1;
+    new_zone.leds_max   = 1;
+    new_zone.leds_count = 1;
+
+    zones.emplace_back(new_zone);
+
+    leds.resize(1);
+    leds[0].name = "Backlight";
+
+    SetupColors();
+}
+
+void RGBController_GeniusScorpionK7::DeviceUpdateLEDs()
+{
+    DeviceUpdateMode();
+}
+
+void RGBController_GeniusScorpionK7::DeviceUpdateZoneLEDs(int /*zone*/)
+{
+    DeviceUpdateMode();
+}
+
+void RGBController_GeniusScorpionK7::DeviceUpdateSingleLED(int /*led*/)
+{
+    DeviceUpdateMode();
+}
+
+void RGBController_GeniusScorpionK7::DeviceUpdateMode()
+{
+    const mode&             m = modes[active_mode];
+    GeniusScorpionK7State   state;
+
+    state.mode       = (unsigned char)m.value;
+    state.brightness = (unsigned char)(4 - (m.brightness > 4 ? 4 : m.brightness));
+    state.speed      = (unsigned char)((m.flags & MODE_FLAG_HAS_SPEED) ? m.speed : 4);
+    state.red        = 0;
+    state.green      = 0;
+    state.blue       = 0;
+
+    if(m.flags & MODE_FLAG_HAS_MODE_SPECIFIC_COLOR)
+    {
+        state.red    = RGBGetRValue(m.colors[0]);
+        state.green  = RGBGetGValue(m.colors[0]);
+        state.blue   = RGBGetBValue(m.colors[0]);
+    }
+    else if(have_last_written)
+    {
+        state.red    = last_written.red;
+        state.green  = last_written.green;
+        state.blue   = last_written.blue;
+    }
+
+    /*-----------------------------------------------------*\
+    | Every write goes to the keyboard's memory: skip it if |
+    | nothing changed                                       |
+    \*-----------------------------------------------------*/
+    if(have_last_written
+    && last_written.mode       == state.mode
+    && last_written.brightness == state.brightness
+    && last_written.speed      == state.speed
+    && last_written.red        == state.red
+    && last_written.green      == state.green
+    && last_written.blue       == state.blue)
+    {
+        return;
+    }
+
+    if(controller->WriteState(state))
+    {
+        last_written      = state;
+        have_last_written = true;
+    }
+}
