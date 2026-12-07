@@ -117,6 +117,8 @@ RGBController_GeniusScorpionK7::RGBController_GeniusScorpionK7(GeniusScorpionK7C
 
         last_written      = state;
         have_last_written = true;
+
+        ShowColor((state.mode == 0) ? ToRGBColor(0, 0, 0) : ToRGBColor(state.red, state.green, state.blue));
     }
 }
 
@@ -127,22 +129,43 @@ RGBController_GeniusScorpionK7::~RGBController_GeniusScorpionK7()
     delete controller;
 }
 
+/*---------------------------------------------------------*\
+| The keyboard lights all keys together. The key layout     |
+| (full size, ISO) is only a picture: every key shows the   |
+| colour the keyboard is using.                             |
+\*---------------------------------------------------------*/
 void RGBController_GeniusScorpionK7::SetupZones()
 {
-    zone new_zone;
+    KeyboardLayoutManager   new_kb(KEYBOARD_LAYOUT_ISO_QWERTY, KEYBOARD_SIZE_FULL);
+    zone                    new_zone;
 
-    new_zone.name       = "Backlight";
-    new_zone.type       = ZONE_TYPE_SINGLE;
-    new_zone.leds_min   = 1;
-    new_zone.leds_max   = 1;
-    new_zone.leds_count = 1;
+    new_zone.name           = "Keyboard";
+    new_zone.type           = ZONE_TYPE_MATRIX;
+    new_zone.matrix_map     = new_kb.GetKeyMap(KEYBOARD_MAP_FILL_TYPE_COUNT);
+    new_zone.leds_count     = new_kb.GetKeyCount();
+    new_zone.leds_min       = new_zone.leds_count;
+    new_zone.leds_max       = new_zone.leds_count;
+
+    for(unsigned int led_idx = 0; led_idx < new_zone.leds_count; led_idx++)
+    {
+        led new_led;
+
+        new_led.name        = new_kb.GetKeyNameAt(led_idx);
+        new_led.value       = new_kb.GetKeyValueAt(led_idx);
+        leds.push_back(new_led);
+    }
 
     zones.emplace_back(new_zone);
 
-    leds.resize(1);
-    leds[0].name = "Backlight";
-
     SetupColors();
+}
+
+void RGBController_GeniusScorpionK7::ShowColor(RGBColor color)
+{
+    for(unsigned int i = 0; i < colors.size(); i++)
+    {
+        colors[i] = color;
+    }
 }
 
 void RGBController_GeniusScorpionK7::DeviceUpdateLEDs()
@@ -184,6 +207,8 @@ void RGBController_GeniusScorpionK7::DeviceUpdateMode()
         state.green  = last_written.green;
         state.blue   = last_written.blue;
     }
+
+    ShowColor((state.mode == 0) ? ToRGBColor(0, 0, 0) : ToRGBColor(state.red, state.green, state.blue));
 
     /*-----------------------------------------------------*\
     | Every write goes to the keyboard's memory: skip it if |

@@ -11,6 +11,7 @@
 
 #include "RGBController.h"
 #include "GeniusScorpionK7Controller.h"
+#include "KeyboardLayoutManager.h"
 
 class RGBController_GeniusScorpionK7 : public RGBController
 {
@@ -31,5 +32,6 @@ private:
     GeniusScorpionK7State           last_written;
     bool                            have_last_written;
 
+    void ShowColor(RGBColor color);
     void AddMode(const char* mode_name, int value, bool has_color);
 };
