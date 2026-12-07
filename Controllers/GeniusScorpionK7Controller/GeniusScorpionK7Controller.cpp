@@ -228,12 +228,12 @@ static unsigned char FromLevel(unsigned char n)
 bool GeniusScorpionK7Controller::ReadState(GeniusScorpionK7State& state)
 {
     unsigned char led[8];
-    unsigned char pal[8];
+    unsigned char pal[16];
     bool          ok = FindBase();
 
     if(ok)
     {
-        ok = ReadBlock(base + K7_LED_RECORD_OFF, led) && ReadBlock(base + 8, pal);
+        ok = ReadBlock(base + K7_LED_RECORD_OFF, led) && ReadBlock(base, pal) && ReadBlock(base + 8, pal + 8);
     }
 
     EndSession(true);
@@ -243,14 +243,34 @@ bool GeniusScorpionK7Controller::ReadState(GeniusScorpionK7State& state)
         return(false);
     }
 
-    const unsigned char* slot = &pal[K7_PALETTE_ADDR - 8];
-
     state.mode       = led[1] & 0x0F;
     state.brightness = (led[0] >> 3) & 0x07;
     state.speed      = led[0] & 0x07;
-    state.red        = FromLevel(slot[0] >> 4);
-    state.blue       = FromLevel(slot[0]);
-    state.green      = FromLevel(slot[1]);
+    state.count      = 0;
+
+    /*-----------------------------------------------------*\
+    | Colours = palette slots enabled in the mask (byte 2)  |
+    \*-----------------------------------------------------*/
+    for(int k = 0; k < 7; k++)
+    {
+        if(led[2] & (1 << k))
+        {
+            const unsigned char* slot = &pal[1 + 2 * k];
+
+            state.red[state.count]   = FromLevel(slot[0] >> 4);
+            state.blue[state.count]  = FromLevel(slot[0]);
+            state.green[state.count] = FromLevel(slot[1]);
+            state.count++;
+        }
+    }
+
+    if(state.count == 0)
+    {
+        state.count    = 1;
+        state.red[0]   = 255;
+        state.green[0] = 0;
+        state.blue[0]  = 0;
+    }
 
     return(true);
 }
@@ -258,51 +278,58 @@ bool GeniusScorpionK7Controller::ReadState(GeniusScorpionK7State& state)
 bool GeniusScorpionK7Controller::WriteState(const GeniusScorpionK7State& state)
 {
     unsigned char led[8];
-    unsigned char pal[8];
-    bool          touched = false;
-    bool          ok      = FindBase();
+    unsigned char pal[16];
+    bool          ok = FindBase();
 
     if(ok)
     {
-        ok = ReadBlock(base + K7_LED_RECORD_OFF, led) && ReadBlock(base + 8, pal);
+        ok = ReadBlock(base + K7_LED_RECORD_OFF, led) && ReadBlock(base, pal) && ReadBlock(base + 8, pal + 8);
     }
 
     if(ok)
     {
         unsigned char new_led[8];
-        unsigned char new_pal[8];
-        unsigned char* slot = &new_pal[K7_PALETTE_ADDR - 8];
+        unsigned char new_pal[16];
+        unsigned char mask = 0;
+        int           n    = (state.count < 1) ? 1 : (state.count > 7 ? 7 : state.count);
 
         memcpy(new_led, led, 8);
-        memcpy(new_pal, pal, 8);
+        memcpy(new_pal, pal, 16);
 
         /*-------------------------------------------------*\
-        | byte0 = direction<<6 | brightness<<3 | speed       |
-        | byte1 = symmetry<<7 | colour select<<4 | mode      |
-        | byte2 = 0x80 | colour enable mask                  |
-        | Direction, symmetry and colour select are kept.   |
+        | One colour: slot 5 like the vendor software.      |
+        | Several: slots 0..n-1. Mask = enabled slots.      |
         \*-------------------------------------------------*/
+        for(int i = 0; i < n; i++)
+        {
+            int k = (n == 1) ? K7_PALETTE_SLOT : i;
+            unsigned char* slot = &new_pal[1 + 2 * k];
+
+            slot[0] = (unsigned char)((ToLevel(state.red[i]) << 4) | ToLevel(state.blue[i]));
+            slot[1] = (unsigned char)((slot[1] & 0xF0) | ToLevel(state.green[i]));
+            mask   |= (unsigned char)(1 << k);
+        }
+
         new_led[0] = (unsigned char)((led[0] & 0xC0) | ((state.brightness & 0x07) << 3) | (state.speed & 0x07));
         new_led[1] = (unsigned char)((led[1] & 0xF0) | (state.mode & 0x0F));
-        new_led[2] = 0x80 | (1 << K7_PALETTE_SLOT);
-
-        slot[0]    = (unsigned char)((ToLevel(state.red) << 4) | ToLevel(state.blue));
-        slot[1]    = (unsigned char)((slot[1] & 0xF0) | ToLevel(state.green));
+        new_led[2] = 0x80 | mask;
 
         if(memcmp(new_pal, pal, 8) != 0)
         {
-            ok      = WriteBlock(base + 8, new_pal);
-            touched = true;
+            ok = WriteBlock(base, new_pal);
+        }
+
+        if(ok && memcmp(new_pal + 8, pal + 8, 8) != 0)
+        {
+            ok = WriteBlock(base + 8, new_pal + 8);
         }
 
         if(ok && memcmp(new_led, led, 8) != 0)
         {
-            ok      = WriteBlock(base + K7_LED_RECORD_OFF, new_led);
-            touched = true;
+            ok = WriteBlock(base + K7_LED_RECORD_OFF, new_led);
         }
     }
 
-    (void)touched;
     EndSession(true);
 
     return(ok);

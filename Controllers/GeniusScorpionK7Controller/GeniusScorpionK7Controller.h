@@ -27,9 +27,10 @@ struct GeniusScorpionK7State
     unsigned char   mode;           /* Lighting mode nibble, 0..15              */
     unsigned char   brightness;     /* Device value: 0 = brightest, 4 = dimmest */
     unsigned char   speed;          /* Device value 0..4                        */
-    unsigned char   red;
-    unsigned char   green;
-    unsigned char   blue;
+    unsigned char   count;          /* Number of colours, 1..7                  */
+    unsigned char   red[7];
+    unsigned char   green[7];
+    unsigned char   blue[7];
 };
 
 class GeniusScorpionK7Controller
